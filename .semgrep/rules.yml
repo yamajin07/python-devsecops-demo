@@ -1,0 +1,147 @@
+rules:
+  # ハードコードされたAPIキーの検出
+  - id: hardcoded-api-key
+    pattern-either:
+      - pattern: |
+          $VAR = "sk-..."
+      - pattern: |
+          $VAR = "pk_..."
+      - pattern: |
+          API_KEY = "..."
+    message: "APIキーがハードコードされています。環境変数を使用してください。"
+    languages: [python]
+    severity: ERROR
+    metadata:
+      category: security
+      technology: [python]
+      cwe: "CWE-798: Use of Hard-coded Credentials"
+      owasp: "A07:2021 - Identification and Authentication Failures"
+
+  # 危険なeval()の使用
+  - id: unsafe-eval
+    pattern: eval(...)
+    message: "eval()の使用は危険です。代替手段を検討してください。"
+    languages: [python]
+    severity: WARNING
+    metadata:
+      category: security
+      technology: [python]
+      cwe: "CWE-95: Improper Neutralization of Directives in Dynamically Evaluated Code"
+
+  # SQLインジェクション脆弱性
+  - id: sql-injection-f-string
+    pattern-either:
+      - pattern: |
+          f"SELECT ... WHERE id = {$_}"
+      - pattern: |
+          f"INSERT ... VALUES ({$_})"
+      - pattern: |
+          f"UPDATE ... SET ... = {$_}"
+      - pattern: |
+          f"DELETE ... WHERE ... = {$_}"
+    message: "SQLインジェクション脆弱性が検出されました。パラメータ化クエリを使用してください。"
+    languages: [python]
+    severity: ERROR
+    metadata:
+      category: security
+      technology: [python, sql]
+      cwe: "CWE-89: SQL Injection"
+      owasp: "A03:2021 - Injection"
+
+  # XSS脆弱性（Flask特有）
+  - id: flask-xss-vulnerability
+    pattern-either:
+      - pattern: |
+          return f"<...>{$VAR}<...>"
+      - pattern: |
+          return "<...>" + $VAR + "<...>"
+    message: "XSS脆弱性が検出されました。HTMLエスケープを使用してください。"
+    languages: [python]
+    severity: ERROR
+    metadata:
+      category: security
+      technology: [python, flask]
+      cwe: "CWE-79: Cross-site Scripting"
+      owasp: "A03:2021 - Injection"
+
+  # ディレクトリトラバーサル脆弱性
+  - id: directory-traversal
+    pattern-either:
+      - pattern: |
+          open($VAR, ...)
+      - pattern: |
+          with open($VAR, ...) as $F: ...
+    message: "ディレクトリトラバーサル脆弱性の可能性があります。ファイルパスの検証を行ってください。"
+    languages: [python]
+    severity: WARNING
+    metadata:
+      category: security
+      technology: [python]
+      cwe: "CWE-22: Path Traversal"
+      owasp: "A01:2021 - Broken Access Control"
+
+  # デバッグモードの本番使用
+  - id: flask-debug-mode
+    pattern-either:
+      - pattern: |
+          app.run(..., debug=True, ...)
+      - pattern: |
+          app.run(debug=True)
+    message: "本番環境でFlaskのデバッグモードが有効になっています。セキュリティリスクがあります。"
+    languages: [python]
+    severity: ERROR
+    metadata:
+      category: security
+      technology: [python, flask]
+      cwe: "CWE-489: Active Debug Code"
+
+  # 機密情報のログ出力
+  - id: sensitive-data-logging
+    pattern-either:
+      - pattern: |
+          print($PASSWORD)
+      - pattern: |
+          print($TOKEN)
+      - pattern: |
+          print($API_KEY)
+      - pattern: |
+          logging.info($PASSWORD)
+      - pattern: |
+          logging.debug($TOKEN)
+    message: "機密情報がログに出力される可能性があります。"
+    languages: [python]
+    severity: WARNING
+    metadata:
+      category: security
+      technology: [python]
+      cwe: "CWE-532: Information Exposure Through Log Files"
+
+  # 弱い暗号化アルゴリズム
+  - id: weak-crypto
+    pattern-either:
+      - pattern: |
+          hashlib.md5(...)
+      - pattern: |
+          hashlib.sha1(...)
+    message: "弱い暗号化アルゴリズムが使用されています。SHA-256以上を使用してください。"
+    languages: [python]
+    severity: WARNING
+    metadata:
+      category: security
+      technology: [python, crypto]
+      cwe: "CWE-327: Use of a Broken or Risky Cryptographic Algorithm"
+
+  # 不適切な例外処理
+  - id: broad-exception-handling
+    pattern: |
+      try:
+        ...
+      except:
+        ...
+    message: "広範囲な例外処理は情報漏洩のリスクがあります。具体的な例外を指定してください。"
+    languages: [python]
+    severity: INFO
+    metadata:
+      category: security
+      technology: [python]
+      cwe: "CWE-209: Information Exposure Through Error Messages"

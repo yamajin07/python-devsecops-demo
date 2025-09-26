@@ -1,0 +1,25 @@
+version: 2
+updates:
+  # pip の依存関係チェック
+  - package-ecosystem: "pip"
+    directory: "/"
+    schedule:
+      interval: "daily"
+      time: "09:00"
+      timezone: "Asia/Tokyo"
+    
+    # 自動PR作成の設定
+    open-pull-requests-limit: 5
+    reviewers:
+      - "security-team"
+    assignees:
+      - "lead-developer"
+    
+    # 脆弱性修正を優先
+    allow:
+      - dependency-type: "all"
+    
+    # コミットメッセージのカスタマイズ
+    commit-message:
+      prefix: "security"
+      include: "scope"

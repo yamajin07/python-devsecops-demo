@@ -1,0 +1,332 @@
+name: Security Pipeline
+
+on:
+  push:
+    branches: [ main, develop ]
+  pull_request:
+    branches: [ main ]
+
+jobs:
+  # ビルドとテスト
+  build:
+    name: "Build and Test"
+    runs-on: ubuntu-latest
+    steps:
+    - name: Checkout repository
+      uses: actions/checkout@v4
+    
+    - name: Setup Python
+      uses: actions/setup-python@v4
+      with:
+        python-version: '3.11'
+        cache: 'pip'
+    
+    - name: Install dependencies
+      run: |
+        pip install -r requirements.txt
+    
+    - name: Basic health check
+      run: |
+        python -c "import app; print('✅ App imports successfully')"
+
+  # CodeQL による静的解析
+  codeql:
+    name: "CodeQL Analysis"
+    runs-on: ubuntu-latest
+    permissions:
+      actions: read
+      contents: read
+      security-events: write
+    
+    strategy:
+      fail-fast: false
+      matrix:
+        language: [ 'python' ]
+    
+    steps:
+    - name: Checkout repository
+      uses: actions/checkout@v4
+    
+    - name: Initialize CodeQL
+      uses: github/codeql-action/init@v2
+      with:
+        languages: ${{ matrix.language }}
+        # セキュリティと品質のクエリを両方実行
+        queries: security-and-quality
+    
+    - name: Autobuild
+      uses: github/codeql-action/autobuild@v2
+    
+    - name: Perform CodeQL Analysis
+      uses: github/codeql-action/analyze@v2
+
+  # Semgrep による追加スキャン
+  semgrep:
+    name: "Semgrep Security Scan"
+    runs-on: ubuntu-latest
+    steps:
+    - uses: actions/checkout@v4
+    
+    - uses: returntocorp/semgrep-action@v1
+      with:
+        config: >-
+          p/security-audit
+          p/secrets
+          p/owasp-top-ten
+          p/python
+          p/flask
+          .semgrep/rules.yml
+      env:
+        # Semgrep Cloudを使用する場合（オプション）
+        SEMGREP_APP_TOKEN: ${{ secrets.SEMGREP_APP_TOKEN }}
+
+  # 依存関係の脆弱性チェック
+  dependency-check:
+    name: "Dependency Security Check"
+    runs-on: ubuntu-latest
+    steps:
+    - uses: actions/checkout@v4
+    
+    - name: Setup Python
+      uses: actions/setup-python@v4
+      with:
+        python-version: '3.11'
+        cache: 'pip'
+    
+    - name: Install dependencies
+      run: |
+        pip install -r requirements.txt
+        pip install safety pip-audit
+    
+    - name: Run safety check
+      run: |
+        # Safetyによる脆弱性チェック
+        safety check --json --output safety-results.json || true
+        safety check --short-report
+    
+    - name: Run pip-audit
+      run: |
+        # pip-auditによる追加チェック
+        pip-audit --format=json --output=pip-audit-results.json || true
+        pip-audit --desc
+    
+    - name: Upload audit results
+      uses: actions/upload-artifact@v3
+      if: always()
+      with:
+        name: audit-results
+        path: |
+          safety-results.json
+          pip-audit-results.json
+        retention-days: 30
+
+  # ライセンスチェック
+  license-check:
+    name: "License Compliance"
+    runs-on: ubuntu-latest
+    steps:
+    - uses: actions/checkout@v4
+    - uses: actions/setup-python@v4
+      with:
+        python-version: '3.11'
+    
+    - name: Install license tools
+      run: |
+        pip install pip-licenses
+        pip install -r requirements.txt
+    
+    - name: Check licenses
+      run: |
+        # 許可されたライセンスのみを使用しているかチェック
+        pip-licenses \
+          --format=json \
+          --output-file=licenses.json \
+          --summary \
+          --allow-only 'MIT;Apache Software License;BSD License;ISC License'
+
+  # OWASP ZAP による動的スキャン
+  dast-scan:
+    name: "Dynamic Security Test"
+    runs-on: ubuntu-latest
+    needs: [build]
+    steps:
+    - uses: actions/checkout@v4
+    
+    - name: Setup Python
+      uses: actions/setup-python@v4
+      with:
+        python-version: '3.11'
+    
+    # アプリケーションをバックグラウンドで起動
+    - name: Start application
+      run: |
+        pip install -r requirements.txt
+        python app.py &
+        
+        # アプリケーションの起動を待機
+        sleep 30
+        
+        # ヘルスチェック
+        curl -f http://localhost:8000/health || exit 1
+    
+    - name: Run OWASP ZAP Baseline Scan
+      uses: zaproxy/action-baseline@v0.7.0
+      with:
+        target: 'http://localhost:8000'
+        rules_file_name: '.zap/rules.tsv'
+        cmd_options: '-a -j -m 1 -T 5'
+    
+    - name: Upload ZAP results
+      uses: actions/upload-artifact@v3
+      if: always()
+      with:
+        name: zap-results
+        path: report_html.html
+        retention-days: 30
+
+  # コンテナセキュリティスキャン
+  container-scan:
+    name: "Container Security Scan"
+    runs-on: ubuntu-latest
+    steps:
+    - uses: actions/checkout@v4
+    
+    - name: Build Docker image
+      run: |
+        docker build -t python-devsecops-demo:${{ github.sha }} .
+        docker tag python-devsecops-demo:${{ github.sha }} python-devsecops-demo:latest
+    
+    - name: Run Trivy vulnerability scanner
+      uses: aquasecurity/trivy-action@master
+      with:
+        image-ref: 'python-devsecops-demo:latest'
+        format: 'sarif'
+        output: 'trivy-results.sarif'
+        severity: 'CRITICAL,HIGH'
+    
+    - name: Upload Trivy scan results
+      uses: github/codeql-action/upload-sarif@v2
+      if: always()
+      with:
+        sarif_file: 'trivy-results.sarif'
+
+  # Dockerfile のベストプラクティスチェック
+  dockerfile-scan:
+    name: "Dockerfile Security Check"
+    runs-on: ubuntu-latest
+    steps:
+    - uses: actions/checkout@v4
+    
+    - name: Run Hadolint
+      uses: github/super-linter@v4
+      env:
+        DEFAULT_BRANCH: main
+        GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        VALIDATE_DOCKERFILE: true
+        VALIDATE_DOCKERFILE_HADOLINT: true
+
+  # セキュリティゲート
+  security-gate:
+    name: "Security Gate"
+    runs-on: ubuntu-latest
+    needs: [codeql, semgrep, dependency-check, dast-scan, container-scan]
+    if: always()
+    
+    steps:
+    - name: Download all artifacts
+      uses: actions/download-artifact@v3
+    
+    - name: Evaluate security results
+      id: security-eval
+      run: |
+        echo "🔍 Security Gate: すべてのセキュリティチェック結果を評価中..."
+        
+        # 各ジョブの結果をチェック
+        declare -A job_results
+        job_results[codeql]="${{ needs.codeql.result }}"
+        job_results[semgrep]="${{ needs.semgrep.result }}"
+        job_results[dependency-check]="${{ needs.dependency-check.result }}"
+        job_results[dast-scan]="${{ needs.dast-scan.result }}"
+        job_results[container-scan]="${{ needs.container-scan.result }}"
+        
+        # 重要度の設定
+        critical_jobs=("codeql" "dependency-check")
+        warning_jobs=("semgrep" "dast-scan" "container-scan")
+        
+        failed_critical=()
+        failed_warning=()
+        
+        # クリティカルなジョブのチェック
+        for job in "${critical_jobs[@]}"; do
+          if [[ "${job_results[$job]}" != "success" ]]; then
+            failed_critical+=("$job")
+          fi
+        done
+        
+        # 警告レベルのジョブのチェック
+        for job in "${warning_jobs[@]}"; do
+          if [[ "${job_results[$job]}" != "success" ]]; then
+            failed_warning+=("$job")
+          fi
+        done
+        
+        # 結果の評価
+        if [[ ${#failed_critical[@]} -gt 0 ]]; then
+          echo "❌ クリティカルなセキュリティチェックが失敗しました:"
+          printf '   - %s\n' "${failed_critical[@]}"
+          echo "deployment_allowed=false" >> $GITHUB_OUTPUT
+          exit 1
+        elif [[ ${#failed_warning[@]} -gt 0 ]]; then
+          echo "⚠️  警告レベルのセキュリティチェックが失敗しました:"
+          printf '   - %s\n' "${failed_warning[@]}"
+          echo "⚠️  デプロイは許可されますが、確認が必要です"
+          echo "deployment_allowed=true" >> $GITHUB_OUTPUT
+        else
+          echo "✅ すべてのセキュリティチェックが成功しました！"
+          echo "deployment_allowed=true" >> $GITHUB_OUTPUT
+        fi
+    
+    # セキュリティレポートの生成
+    - name: Generate security report
+      if: always()
+      run: |
+        cat > security-report.md << EOF
+        # セキュリティスキャン結果レポート
+        
+        **実行日時**: $(date '+%Y-%m-%d %H:%M:%S JST')
+        **コミット**: ${{ github.sha }}
+        **ブランチ**: ${{ github.ref }}
+        
+        ## 結果サマリー
+        
+        | チェック項目 | 結果 | 重要度 |
+        |-------------|------|--------|
+        | CodeQL | ${{ needs.codeql.result }} | 🔴 Critical |
+        | Semgrep | ${{ needs.semgrep.result }} | 🟡 Warning |
+        | 依存関係チェック | ${{ needs.dependency-check.result }} | 🔴 Critical |
+        | DAST | ${{ needs.dast-scan.result }} | 🟡 Warning |
+        | コンテナスキャン | ${{ needs.container-scan.result }} | 🟡 Warning |
+        
+        ## 詳細
+        
+        各種アーティファクトをダウンロードして詳細を確認してください。
+        EOF
+    
+    - name: Upload security report
+      uses: actions/upload-artifact@v3
+      if: always()
+      with:
+        name: security-report
+        path: security-report.md
+
+    # 失敗時の通知（オプション）
+    - name: Notify security team
+      if: failure()
+      run: |
+        echo "🚨 セキュリティゲートでエラーが発生しました"
+        echo "Repository: ${{ github.repository }}"
+        echo "Branch: ${{ github.ref }}"
+        echo "Commit: ${{ github.sha }}"
+        echo "Author: ${{ github.actor }}"
+        echo "詳細はGitHub Actionsの実行結果を確認してください。"
+

@@ -1,0 +1,22 @@
+# OWASP ZAP カスタムルール設定
+# ルール ID	アクション	説明
+# IGNORE = 無視, WARN = 警告, FAIL = 失敗
+
+# 誤検知が多いルールを無視
+10021	IGNORE	Base64 Disclosure（誤検知が多いため無視）
+10027	IGNORE	Information Disclosure - Suspicious Comments
+90022	IGNORE	Application Error Disclosure
+
+# 警告レベルに設定
+40012	WARN	Cross Domain Script Inclusion（警告レベル）
+10020	WARN	X-Frame-Options Header Not Set
+10016	WARN	Web Browser XSS Protection Not Enabled
+
+# 重要な脆弱性は失敗として扱う
+40014	FAIL	Cross Site Scripting (Persistent)
+40016	FAIL	Cross Site Scripting (Persistent) - Prime
+40017	FAIL	Cross Site Scripting (Persistent) - Spider
+90019	FAIL	SQL Injection
+90020	FAIL	SQL Injection - MySQL
+90021	FAIL	SQL Injection - Hypersonic SQL
+90023	FAIL	XML External Entity Attack
